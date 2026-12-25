@@ -33,6 +33,7 @@ static volatile int s_test_x = -1, s_test_y;
 static volatile ui_screen_t s_screen;
 static volatile bool s_ask_date;  // open the date screen if the date is unknown
 
+#define DEFAULT_DATE 20270101
 #define PWR_OFF_MS 2000
 #define BOOT_CLEAR_MS 7000
 
@@ -48,13 +49,14 @@ static uint32_t today_or_guess(const stats_t *st)
     if (clock_date()) {
         return clock_date();
     }
-    // The last day worked is the best guess after a power cut.
+    // After a power cut: the last day worked, but not before the default.
+    uint32_t guess = DEFAULT_DATE;
     for (uint32_t i = 0; i < st->count; i++) {
-        if (st->days[i].date) {
-            return st->days[i].date;
+        if (st->days[i].date > guess) {
+            guess = st->days[i].date;
         }
     }
-    return 20260101;
+    return guess;
 }
 
 static void handle_tap(ui_model_t *nav, ui_button_t button, const stats_t *st)
