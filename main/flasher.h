@@ -9,5 +9,8 @@ const char *flasher_image_name(void);
 // Takes over the USB port as a host and starts working.
 void flasher_start(void);
 
-// Fills everything except the notices.
+// Forgets the errors and the board time shown on the main screen.
+void flasher_clear_session(void);
+
+// Fills the part of the model that belongs to the main screen, except notices.
 void flasher_get_model(ui_model_t *m);

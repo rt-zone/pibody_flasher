@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "stats.h"
+
 #define UI_W 412
 #define UI_H 412
 #define UI_ROWS 4
@@ -28,7 +30,34 @@ typedef struct {
     const char *err;   // SLOT_ERR only, static string
 } ui_slot_t;
 
+typedef enum { SCREEN_HOME = 0, SCREEN_MENU, SCREEN_TODAY, SCREEN_DAYS, SCREEN_RESET, SCREEN_DATE } ui_screen_t;
+
+typedef enum {
+    BTN_NONE = 0,
+    BTN_MENU,
+    BTN_STATS,
+    BTN_RESET,
+    BTN_DATE,
+    BTN_BACK,
+    BTN_DAYS,
+    BTN_MORE,
+    BTN_CONFIRM,
+    BTN_DAY_MINUS,
+    BTN_DAY_PLUS,
+    BTN_DATE_OK,
+} ui_button_t;
+
+#define UI_DAYS_PER_PAGE 5
+
 typedef struct {
+    ui_screen_t screen;
+    ui_button_t pressed;
+    int page;              // SCREEN_DAYS
+    uint32_t date;         // SCREEN_DATE: being edited; SCREEN_TODAY: today
+    stats_day_t today;
+    int stats_total;
+    int pages;
+    stats_day_t days[UI_DAYS_PER_PAGE];
     const char *image_name;
     const char *notice;    // replaces the slot list (service mode, fatal error)
     const char *notice2;
@@ -41,3 +70,10 @@ typedef struct {
 
 // fb: UI_W * UI_H pixels, RGB565 big-endian (the panel's byte order).
 void ui_render(uint16_t *fb, const ui_model_t *m);
+
+// Which button of the shown screen is at this point.
+ui_button_t ui_hit(ui_screen_t screen, int x, int y);
+
+// What the screen does on a tap. The caller handles the two results that
+// reach outside: BTN_CONFIRM (clear the count) and BTN_DATE_OK (m->date set).
+ui_button_t ui_tap(ui_model_t *nav, ui_button_t button, uint32_t today);
