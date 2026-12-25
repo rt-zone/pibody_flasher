@@ -76,3 +76,12 @@ idf.py -p /dev/ttyACM0 flash
 The UF2 must be a full 2 MB image (firmware and files). To change only the Pico
 image, run the last two commands again; the count is kept.
 `tools/make_font.py` regenerates `main/font.h`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Not covered by it:
+
+- `components/esp_lcd_spd2010`: Espressif, Apache-2.0
+- `main/font.h`: rendered from DejaVu Sans, under the DejaVu fonts license
+- `image/pico_img.bin`: a built firmware; MicroPython and the other components
+  in it keep their own licenses
