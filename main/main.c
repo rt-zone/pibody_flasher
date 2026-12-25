@@ -132,7 +132,6 @@ static void ui_task(void *arg)
     static stats_t st;
     memset(&shown, 0xFF, sizeof(shown));
     ui_button_t held = BTN_NONE;
-    bool was_down = false, repeated = false;
     int64_t repeat_at = 0, clock_at = 0;
 
     for (;;) {
@@ -161,26 +160,23 @@ static void ui_task(void *arg)
             handle_tap(&nav, ui_hit(nav.screen, s_test_x, s_test_y), &st);
             s_test_x = -1;
         }
-        int x, y;
-        const bool down = touch_read(&x, &y);
-        const ui_button_t at = ui_hit(nav.screen, x, y);
-        if (down && !was_down) {
-            held = at;
+        // Buttons act as soon as they are touched: waiting for the finger to be
+        // lifted from the same button loses taps on a screen this small.
+        touch_event_t e;
+        while (touch_next(&e)) {
+            if (!e.down) {
+                held = BTN_NONE;
+                continue;
+            }
+            held = ui_hit(nav.screen, e.x, e.y);
+            ESP_LOGI(TAG, "touch %d,%d: screen %d button %d", e.x, e.y, nav.screen, held);
             repeat_at = now + KEY_REPEAT_MS;
-            repeated = false;
-        } else if (down && held && at != held) {
-            held = BTN_NONE;  // slid off: cancelled
-        } else if (down && (held == BTN_DAY_MINUS || held == BTN_DAY_PLUS) && now >= repeat_at) {
+            handle_tap(&nav, held, &st);
+        }
+        if ((held == BTN_DAY_MINUS || held == BTN_DAY_PLUS) && now >= repeat_at) {
             handle_tap(&nav, held, &st);
             repeat_at = now + 120;
-            repeated = true;
-        } else if (!down && was_down) {
-            if (held && !repeated) {
-                handle_tap(&nav, held, &st);
-            }
-            held = BTN_NONE;
         }
-        was_down = down;
 
         memset(&m, 0, sizeof(m));  // padding too: compared with memcmp
         flasher_get_model(&m);
@@ -200,7 +196,7 @@ static void ui_task(void *arg)
         handle_keys(now);
         registry_flush();
         s_screen = nav.screen;
-        vTaskDelay(pdMS_TO_TICKS(30));
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
 

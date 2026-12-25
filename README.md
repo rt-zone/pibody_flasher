@@ -88,6 +88,11 @@ The UF2 must be a full 2 MB image (firmware and files). To change only the Pico
 image, run the last two commands again; the count is kept.
 `tools/make_font.py` regenerates `main/font.h`.
 
+## Plans
+
+[Flashing through pogo pins over SWD](docs/swd-pogo.md), several boards at once
+and without a hub. Postponed.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Not covered by it:

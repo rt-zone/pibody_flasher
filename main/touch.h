@@ -2,9 +2,15 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
+typedef struct {
+    bool down;  // false: the finger was lifted
+    int x, y;
+} touch_event_t;
+
+// Starts a task that polls the panel, so that a short tap is not missed while
+// the screen is being drawn.
 esp_err_t touch_init(void);
-// Polls the panel; call every 20-50 ms. True while a finger is down.
-bool touch_read(int *x, int *y);
+bool touch_next(touch_event_t *e);  // false: nothing new
 
 // Last status word of the controller and the number of touch packets, for the
 // service console. Status 0x08xx: its firmware runs.

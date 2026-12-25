@@ -6,12 +6,16 @@
 #include "driver/i2c_master.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
 
 #define ADDR 0x53
 #define MAX_PACKET (4 + 10 * 6)
-#define LOST_MS 150  // no report for this long: the finger is gone
+#define LOST_MS 250  // no report for this long: the finger is gone
 
 static i2c_master_dev_handle_t s_dev;
+static QueueHandle_t s_events;
 static volatile unsigned s_status = 0xFFFF, s_packets;
 
 static esp_err_t command(uint8_t reg, uint8_t value)
@@ -36,17 +40,8 @@ static esp_err_t read_reg(uint8_t r0, uint8_t r1, uint8_t *dst, size_t len)
 
 static esp_err_t clear_int(void) { return command(0x02, 1); }
 
-esp_err_t touch_init(void)
-{
-    esp_err_t err = board_i2c_add(ADDR, &s_dev);
-    if (err != ESP_OK) {
-        return err;
-    }
-    uint8_t st[4];
-    return read_reg(0x20, 0x00, st, sizeof(st));
-}
-
-bool touch_read(int *x, int *y)
+// True while a finger is down.
+static bool poll(int *x, int *y)
 {
     static bool down;
     static int last_x, last_y;
@@ -100,6 +95,37 @@ bool touch_read(int *x, int *y)
     *y = last_y;
     return down;
 }
+
+static void touch_task(void *arg)
+{
+    bool was_down = false;
+    for (;;) {
+        touch_event_t e;
+        e.down = poll(&e.x, &e.y);
+        if (e.down != was_down) {
+            was_down = e.down;
+            xQueueSend(s_events, &e, 0);
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+esp_err_t touch_init(void)
+{
+    esp_err_t err = board_i2c_add(ADDR, &s_dev);
+    if (err != ESP_OK) {
+        return err;
+    }
+    uint8_t st[4];
+    err = read_reg(0x20, 0x00, st, sizeof(st));
+    s_events = xQueueCreate(16, sizeof(touch_event_t));
+    if (!s_events || xTaskCreatePinnedToCore(touch_task, "touch", 3072, NULL, 4, NULL, 1) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    return err;
+}
+
+bool touch_next(touch_event_t *e) { return s_events && xQueueReceive(s_events, e, 0) == pdTRUE; }
 
 void touch_debug(unsigned *status, unsigned *packets)
 {

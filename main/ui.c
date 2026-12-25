@@ -167,14 +167,28 @@ static const button_t k_buttons[] = {
 
 ui_button_t ui_hit(ui_screen_t screen, int x, int y)
 {
+    // The main screen has one button; any place on it will do.
+    if (screen == SCREEN_HOME) {
+        return BTN_MENU;
+    }
+    // Elsewhere the nearest button wins, as long as the tap is close to it.
+    // Clearing the count has to be hit exactly.
+    ui_button_t best = BTN_NONE;
+    int best_distance = 40;
     for (int i = 0; i < BUTTONS; i++) {
         const button_t *b = &k_buttons[i];
-        // Fingers are wide: 4 px of slack, half the gap between the buttons.
-        if (b->screen == screen && x >= b->x - 4 && x < b->x + b->w + 4 && y >= b->y - 4 && y < b->y + b->h + 4) {
-            return b->id;
+        if (b->screen != screen) {
+            continue;
+        }
+        const int dx = x < b->x ? b->x - x : x >= b->x + b->w ? x - (b->x + b->w - 1) : 0;
+        const int dy = y < b->y ? b->y - y : y >= b->y + b->h ? y - (b->y + b->h - 1) : 0;
+        const int distance = dx > dy ? dx : dy;
+        if (distance < best_distance && (distance == 0 || b->id != BTN_CONFIRM)) {
+            best = b->id;
+            best_distance = distance;
         }
     }
-    return BTN_NONE;
+    return best;
 }
 
 ui_button_t ui_tap(ui_model_t *nav, ui_button_t button, uint32_t today)
