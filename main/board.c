@@ -42,6 +42,7 @@ static const char *TAG = "board";
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_done;
 static uint8_t *s_strip;
+static i2c_master_bus_handle_t s_bus;
 
 void board_power_hold(void)
 {
@@ -68,9 +69,18 @@ static bool strip_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data
     return woken == pdTRUE;
 }
 
+esp_err_t board_i2c_add(uint8_t addr, i2c_master_dev_handle_t *dev)
+{
+    const i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = addr,
+        .scl_speed_hz = 100000,
+    };
+    return s_bus ? i2c_master_bus_add_device(s_bus, &cfg, dev) : ESP_ERR_INVALID_STATE;
+}
+
 static esp_err_t panel_reset(void)
 {
-    i2c_master_bus_handle_t bus;
     i2c_master_bus_config_t cfg = {
         .i2c_port = I2C_NUM_0,
         .sda_io_num = PIN_SDA,
@@ -79,14 +89,9 @@ static esp_err_t panel_reset(void)
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };
-    ESP_RETURN_ON_ERROR(i2c_new_master_bus(&cfg, &bus), TAG, "i2c");
-    i2c_device_config_t dev_cfg = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = EXIO_ADDR,
-        .scl_speed_hz = 100000,
-    };
+    ESP_RETURN_ON_ERROR(i2c_new_master_bus(&cfg, &s_bus), TAG, "i2c");
     i2c_master_dev_handle_t dev;
-    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &dev_cfg, &dev), TAG, "expander");
+    ESP_RETURN_ON_ERROR(board_i2c_add(EXIO_ADDR, &dev), TAG, "expander");
     const uint8_t low[] = {EXIO_REG_OUT, (uint8_t)~EXIO_RESETS};
     const uint8_t dir[] = {EXIO_REG_DIR, (uint8_t)~EXIO_RESETS};
     const uint8_t high[] = {EXIO_REG_OUT, 0xFF};

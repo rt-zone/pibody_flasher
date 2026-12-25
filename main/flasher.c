@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "clock.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -126,6 +127,18 @@ static void set_error(slot_t *s, const char *msg)
     s->ui.state = SLOT_ERR;
     s->ui.err = msg;
     s_errors++;
+    registry_count_error(clock_date());
+}
+
+void flasher_clear_session(void)
+{
+    if (!s_lock) {
+        return;
+    }
+    lock();
+    s_errors = 0;
+    s_last_seconds = 0;
+    unlock();
 }
 
 static const char *gone_message(const slot_t *s) { return s->hub_lost ? "хаб отключился" : "вынули раньше"; }
@@ -859,6 +872,9 @@ static void run_job(worker_t *w, slot_t *s)
         s->ui.repeat = repeat;
         if (seconds) {
             s_last_seconds = seconds;
+        }
+        if (!repeat) {
+            registry_count_board(clock_date(), seconds);
         }
         ESP_LOGI(TAG, "port %d: OK, number %d%s, %d s, id %s", s->port, number, repeat ? " (repeat)" : "", seconds, uid);
     } else if (paused) {

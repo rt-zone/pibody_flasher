@@ -39,11 +39,20 @@ through a small stub in the Pico's RAM; the bootrom's own command takes 15 s.
 The big number is the count of different boards done. It survives power off; a
 board plugged in again shows its old number and is not counted twice.
 
+The menu on the touch screen has:
+
+- statistics: boards done today, seconds per board while working (breaks over a
+  minute are left out), errors, and a table of the last 60 working days;
+- clearing the count (the statistics stay);
+- the date. The board's clock loses it at power off unless a backup battery is
+  fitted, so the ESP asks for the day when it starts. Boards done before the
+  answer are added to that day.
+
 | Key | Action |
 |---|---|
 | PWR, short | restart; with a PC connected, enters service mode |
 | PWR, 2 s | power off (battery only) |
-| BOOT, 7 s | clear the count |
+| BOOT, 7 s | clear the count, same as in the menu |
 
 ## What is checked
 
@@ -60,8 +69,10 @@ enters BOOTSEL without the button.
 Connected to a PC at power-up, the ESP stays a serial console instead of a USB
 host ("Режим USB"). Then `idf.py flash` works, and over the serial port:
 
-- `s`: image name and count
+- `s`: image name, count, date, today's statistics, touch controller state
 - `l`: log of the last flashing session
+- `tYYYYMMDDhhmmss`: set the clock
+- `kXXXYYY`: tap the screen at that point, for tests
 
 ## Build
 
@@ -76,6 +87,11 @@ idf.py -p /dev/ttyACM0 flash
 The UF2 must be a full 2 MB image (firmware and files). To change only the Pico
 image, run the last two commands again; the count is kept.
 `tools/make_font.py` regenerates `main/font.h`.
+
+## Plans
+
+[Flashing through pogo pins over SWD](docs/swd-pogo.md), several boards at once
+and without a hub. Postponed.
 
 ## License
 

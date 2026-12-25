@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.c" "board.c" "ui.c" "flasher.c" "registry.c" "logstore.c"
+    SRCS "main.c" "board.c" "ui.c" "flasher.c" "registry.c" "logstore.c" "stats.c" "touch.c" "clock.c"
     INCLUDE_DIRS "."
     REQUIRES usb esp_lcd esp_lcd_spd2010 esp_driver_i2c esp_driver_spi esp_driver_gpio
              esp_driver_usb_serial_jtag esp_partition nvs_flash mbedtls esp_timer)
