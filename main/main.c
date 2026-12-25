@@ -35,7 +35,6 @@ static volatile bool s_ask_date;  // open the date screen if the date is unknown
 
 #define PWR_OFF_MS 2000
 #define BOOT_CLEAR_MS 7000
-#define KEY_REPEAT_MS 500
 
 static void clear_count(void)
 {
@@ -132,7 +131,9 @@ static void ui_task(void *arg)
     static stats_t st;
     memset(&shown, 0xFF, sizeof(shown));
     ui_button_t held = BTN_NONE;
-    int64_t repeat_at = 0, clock_at = 0;
+    int64_t last_frame = 0, clock_at = 0;
+    ui_drums_t drums;
+    ui_drums_reset(&drums);
 
     for (;;) {
         const int64_t now = esp_timer_get_time() / 1000;
@@ -168,15 +169,21 @@ static void ui_task(void *arg)
                 held = BTN_NONE;
                 continue;
             }
+            if (nav.screen == SCREEN_DATE && ui_drums_press(&drums, e.x, e.y)) {
+                continue;
+            }
             held = ui_hit(nav.screen, e.x, e.y);
             ESP_LOGI(TAG, "touch %d,%d: screen %d button %d", e.x, e.y, nav.screen, held);
-            repeat_at = now + KEY_REPEAT_MS;
             handle_tap(&nav, held, &st);
         }
-        if ((held == BTN_DAY_MINUS || held == BTN_DAY_PLUS) && now >= repeat_at) {
-            handle_tap(&nav, held, &st);
-            repeat_at = now + 120;
+        if (nav.screen == SCREEN_DATE) {
+            int y;
+            const bool down = touch_now(&y);
+            ui_drums_update(&drums, &nav, down, y, now - last_frame);
+        } else {
+            ui_drums_reset(&drums);
         }
+        last_frame = now;
 
         memset(&m, 0, sizeof(m));  // padding too: compared with memcmp
         flasher_get_model(&m);
@@ -184,7 +191,10 @@ static void ui_task(void *arg)
         m.notice2 = s_notice2;
         m.screen = nav.screen;
         m.page = nav.page;
-        m.date = nav.date;
+        if (nav.screen == SCREEN_DATE) {
+            m.date = nav.date;
+            memcpy(m.drum_px, nav.drum_px, sizeof(m.drum_px));
+        }
         m.pressed = held;
         fill_stats(&m, &st);
         nav.pages = m.pages;

@@ -11,6 +11,7 @@ typedef struct {
 // the screen is being drawn.
 esp_err_t touch_init(void);
 bool touch_next(touch_event_t *e);  // false: nothing new
+bool touch_now(int *y);              // is a finger down, and at which height
 
 // Last status word of the controller and the number of touch packets, for the
 // service console. Status 0x08xx: its firmware runs.

@@ -16,6 +16,8 @@
 
 static i2c_master_dev_handle_t s_dev;
 static QueueHandle_t s_events;
+static volatile bool s_down;
+static volatile int s_y;
 static volatile unsigned s_status = 0xFFFF, s_packets;
 
 static esp_err_t command(uint8_t reg, uint8_t value)
@@ -102,6 +104,8 @@ static void touch_task(void *arg)
     for (;;) {
         touch_event_t e;
         e.down = poll(&e.x, &e.y);
+        s_y = e.y;
+        s_down = e.down;
         if (e.down != was_down) {
             was_down = e.down;
             xQueueSend(s_events, &e, 0);
@@ -123,6 +127,12 @@ esp_err_t touch_init(void)
         return ESP_ERR_NO_MEM;
     }
     return err;
+}
+
+bool touch_now(int *y)
+{
+    *y = s_y;
+    return s_down;
 }
 
 bool touch_next(touch_event_t *e) { return s_events && xQueueReceive(s_events, e, 0) == pdTRUE; }

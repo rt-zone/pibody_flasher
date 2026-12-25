@@ -16,10 +16,13 @@
 
 static uint16_t swap16(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
 
+// Drawing is limited to these rows.
+static int s_clip_top = 0, s_clip_bottom = UI_H;
+
 static void rect(uint16_t *fb, int x, int y, int w, int h, uint16_t color)
 {
     const uint16_t c = swap16(color);
-    for (int j = y < 0 ? 0 : y; j < y + h && j < UI_H; j++) {
+    for (int j = y < s_clip_top ? s_clip_top : y; j < y + h && j < s_clip_bottom; j++) {
         for (int i = x < 0 ? 0 : x; i < x + w && i < UI_W; i++) {
             fb[j * UI_W + i] = c;
         }
@@ -78,7 +81,7 @@ static void text(uint16_t *fb, const font_t *f, int x, int y, uint16_t color, co
             for (int i = 0; i < g->w; i++) {
                 int px = x + g->x + i, py = y + g->y + j;
                 int a = f->data[g->off + j * g->w + i];
-                if (a && px >= 0 && px < UI_W && py >= 0 && py < UI_H) {
+                if (a && px >= 0 && px < UI_W && py >= s_clip_top && py < s_clip_bottom) {
                     uint16_t *p = &fb[py * UI_W + px];
                     *p = swap16(blend(swap16(*p), color, a));
                 }
@@ -159,9 +162,7 @@ static const button_t k_buttons[] = {
     {SCREEN_DAYS, BTN_BACK, 210, 306, 130, 52, C_BLUE, "Назад"},
     {SCREEN_RESET, BTN_CONFIRM, 61, 212, 290, 56, C_RED, "Сбросить"},
     {SCREEN_RESET, BTN_BACK, 61, 276, 290, 56, C_BLUE, "Отмена"},
-    {SCREEN_DATE, BTN_DAY_MINUS, 61, 190, 140, 64, C_PANEL, "- день"},
-    {SCREEN_DATE, BTN_DAY_PLUS, 211, 190, 140, 64, C_PANEL, "+ день"},
-    {SCREEN_DATE, BTN_DATE_OK, 96, 272, 220, 60, C_GREEN, "Готово"},
+    {SCREEN_DATE, BTN_DATE_OK, 96, 288, 220, 60, C_GREEN, "Готово"},
 };
 #define BUTTONS (int)(sizeof(k_buttons) / sizeof(k_buttons[0]))
 
@@ -217,14 +218,6 @@ ui_button_t ui_tap(ui_model_t *nav, ui_button_t button, uint32_t today)
     case BTN_BACK:
         nav->screen = nav->screen == SCREEN_MENU ? SCREEN_HOME : nav->screen == SCREEN_DAYS ? SCREEN_TODAY : SCREEN_MENU;
         break;
-    case BTN_DAY_MINUS:
-    case BTN_DAY_PLUS: {
-        const uint32_t next = date_add(nav->date, button == BTN_DAY_PLUS ? 1 : -1);
-        if (date_valid(next)) {
-            nav->date = next;
-        }
-        break;
-    }
     case BTN_CONFIRM:
     case BTN_DATE_OK:
         nav->screen = SCREEN_HOME;
@@ -250,14 +243,158 @@ static void draw_buttons(uint16_t *fb, const ui_model_t *m)
     }
 }
 
+// ---------------------------------------------------------------- date drums
+
+#define DRUM_ROW 56
+#define DRUM_TOP 88
+#define DRUM_H (3 * DRUM_ROW)
+#define DRUM_FIRST_YEAR 2026
+#define DRUM_LAST_YEAR 2099
+
+static const struct {
+    int x, w;
+} k_drums[3] = {{46, 90}, {146, 110}, {266, 100}};
+
+static int month_days(int y, int m)
+{
+    static const uint8_t k[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    return m == 2 && y % 4 == 0 && (y % 100 || y % 400 == 0) ? 29 : k[m - 1];
+}
+
+// The value `step` rows below the current one; -1 past the end of the years.
+static int drum_value(uint32_t date, int drum, int step)
+{
+    const int y = date / 10000, m = date / 100 % 100, d = date % 100;
+    if (drum == 0) {
+        const int n = month_days(y, m);
+        return (d - 1 + step + 2 * n) % n + 1;
+    }
+    if (drum == 1) {
+        return (m - 1 + step + 24) % 12 + 1;
+    }
+    return y + step >= DRUM_FIRST_YEAR && y + step <= DRUM_LAST_YEAR ? y + step : -1;
+}
+
+static bool drum_step(uint32_t *date, int drum, int step)
+{
+    const int v = drum_value(*date, drum, step);
+    if (v < 0) {
+        return false;
+    }
+    int y = *date / 10000, m = *date / 100 % 100, d = *date % 100;
+    *(drum == 0 ? &d : drum == 1 ? &m : &y) = v;
+    const int last = month_days(y, m);
+    *date = y * 10000 + m * 100 + (d > last ? last : d);
+    return true;
+}
+
+void ui_drums_reset(ui_drums_t *d) { *d = (ui_drums_t){.active = -1}; }
+
+bool ui_drums_press(ui_drums_t *d, int x, int y)
+{
+    if (y < DRUM_TOP - 16 || y >= DRUM_TOP + DRUM_H + 16) {
+        return false;
+    }
+    // The gaps between the drums belong to the nearest one.
+    d->active = x < (k_drums[0].x + k_drums[0].w + k_drums[1].x) / 2   ? 0
+                : x < (k_drums[1].x + k_drums[1].w + k_drums[2].x) / 2 ? 1
+                                                                       : 2;
+    d->start_y = d->last_y = y;
+    d->travel = 0;
+    d->speed[d->active] = 0;
+    return true;
+}
+
+static void drum_roll(ui_drums_t *d, ui_model_t *nav, int i, float dy)
+{
+    d->offset[i] += dy;
+    while (d->offset[i] > DRUM_ROW / 2 || d->offset[i] < -DRUM_ROW / 2) {
+        const int step = d->offset[i] > 0 ? -1 : 1;
+        if (!drum_step(&nav->date, i, step)) {
+            d->offset[i] = step < 0 ? DRUM_ROW / 2 : -DRUM_ROW / 2;  // end of the drum
+            d->speed[i] = 0;
+            return;
+        }
+        d->offset[i] += step * DRUM_ROW;
+    }
+}
+
+void ui_drums_update(ui_drums_t *d, ui_model_t *nav, bool down, int y, int dt_ms)
+{
+    if (dt_ms < 1) {
+        dt_ms = 1;
+    } else if (dt_ms > 100) {
+        dt_ms = 100;
+    }
+    if (d->active >= 0 && down) {
+        const int i = d->active, dy = y - d->last_y;
+        d->last_y = y;
+        d->travel += dy < 0 ? -dy : dy;
+        d->speed[i] = d->speed[i] * 0.5f + dy * 1000.0f / dt_ms * 0.5f;
+        drum_roll(d, nav, i, dy);
+    } else if (d->active >= 0) {
+        const int i = d->active;
+        d->active = -1;
+        const int row = (d->start_y - DRUM_TOP + DRUM_ROW) / DRUM_ROW - 2;  // -1, 0, 1
+        if (d->travel < 10 && row) {
+            // A tap on a neighbour brings it to the middle.
+            const int step = row < 0 ? -1 : 1;
+            d->speed[i] = 0;
+            if (drum_step(&nav->date, i, step)) {
+                d->offset[i] = step * DRUM_ROW / 2;
+            }
+        }
+    }
+    for (int i = 0; i < 3; i++) {
+        if (i != d->active) {
+            if (d->speed[i] > 90 || d->speed[i] < -90) {
+                drum_roll(d, nav, i, d->speed[i] * dt_ms / 1000);
+                d->speed[i] -= d->speed[i] * dt_ms / 350;
+            } else {
+                d->speed[i] = 0;
+                d->offset[i] -= d->offset[i] * dt_ms / 120;
+                if (d->offset[i] < 1 && d->offset[i] > -1) {
+                    d->offset[i] = 0;
+                }
+            }
+        }
+        nav->drum_px[i] = (int)d->offset[i];
+    }
+}
+
+static void draw_drums(uint16_t *fb, const ui_model_t *m)
+{
+    static const char *const months[] = {"янв", "фев", "мар", "апр", "май", "июн",
+                                         "июл", "авг", "сен", "окт", "ноя", "дек"};
+    s_clip_top = DRUM_TOP;
+    s_clip_bottom = DRUM_TOP + DRUM_H;
+    for (int i = 0; i < 3; i++) {
+        const int x = k_drums[i].x, w = k_drums[i].w;
+        rect(fb, x, DRUM_TOP, w, DRUM_H, C_PANEL);
+        rect(fb, x, DRUM_TOP + DRUM_ROW, w, DRUM_ROW, C_BLUE);
+        for (int step = -2; step <= 2; step++) {
+            const int v = drum_value(m->date, i, step);
+            if (v < 0) {
+                continue;
+            }
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%d", v);
+            const char *label = i == 1 ? months[v - 1] : buf;
+            const int y = DRUM_TOP + (step + 1) * DRUM_ROW + m->drum_px[i];
+            text(fb, &font_mid, x + (w - text_width(&font_mid, label)) / 2, y + (DRUM_ROW - font_mid.height) / 2,
+                 step ? C_DIM : C_TEXT, label);
+        }
+    }
+    s_clip_top = 0;
+    s_clip_bottom = UI_H;
+}
+
 // ---------------------------------------------------------------- screens
 
-static void format_date(char *buf, size_t size, uint32_t date, bool year)
+static void format_date(char *buf, size_t size, uint32_t date)
 {
     if (!date) {
         snprintf(buf, size, "без даты");
-    } else if (year) {
-        snprintf(buf, size, "%02d.%02d.%04d", (int)(date % 100), (int)(date / 100 % 100), (int)(date / 10000));
     } else {
         snprintf(buf, size, "%02d.%02d", (int)(date % 100), (int)(date / 100 % 100));
     }
@@ -267,7 +404,7 @@ static void draw_today(uint16_t *fb, const ui_model_t *m)
 {
     char buf[64], date[24];
     const stats_day_t *d = &m->today;
-    format_date(date, sizeof(date), d->date, false);
+    format_date(date, sizeof(date), d->date);
     snprintf(buf, sizeof(buf), "Сегодня, %s", date);
     centered(fb, &font_small, 28, C_DIM, buf);
     snprintf(buf, sizeof(buf), "%d", d->boards);
@@ -309,7 +446,7 @@ static void draw_days(uint16_t *fb, const ui_model_t *m)
         }
         const int y = 98 + i * 40;
         rect(fb, 56, y - 2, UI_W - 112, 36, C_PANEL);
-        format_date(buf, sizeof(buf), d->date, false);
+        format_date(buf, sizeof(buf), d->date);
         text(fb, d->date ? &font_mid : &font_small, 70, y + (d->date ? 0 : 5), C_TEXT, buf);
         snprintf(buf, sizeof(buf), "%d", d->boards);
         text(fb, &font_mid, 190, y, C_TEXT, buf);
@@ -378,9 +515,8 @@ void ui_render(uint16_t *fb, const ui_model_t *m)
         centered(fb, &font_small, 162, C_DIM, "статистика по дням останется");
         break;
     case SCREEN_DATE:
-        centered(fb, &font_mid, 66, C_TEXT, "Какой сегодня день?");
-        format_date(buf, sizeof(buf), m->date, true);
-        centered(fb, &font_mid, 126, C_TEXT, buf);
+        centered(fb, &font_mid, 42, C_TEXT, "Сегодня");
+        draw_drums(fb, m);
         break;
     }
     draw_buttons(fb, m);
