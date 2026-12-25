@@ -46,6 +46,9 @@ static const char *TAG = "flasher";
 
 #define REBOOT_TIMEOUT_MS 20000
 #define GONE_ERROR_SHOW_MS 8000
+// 1: every step of the USB hub driver goes to the log, which then fills up in
+// about 5 minutes. For hub problems only.
+#define USB_DEBUG_LOG 0
 #define ERASE_TYPICAL_MS 6500  // measured 7.0 s; the rest is waited for on the wire
 
 // ---------------------------------------------------------------- image
@@ -672,6 +675,26 @@ static bool cdc_wait(worker_t *w, char *buf, int size, const char *mark, int tim
     return false;
 }
 
+static const char *parse_reply(const char *buf, char *uid)
+{
+    char mac[16], version[128];
+    int files;
+    const char *p = strstr(buf, "PB|");
+    if (!p || sscanf(p, "PB|%16[^|]|%15[^|]|%d|%127[^|]|", uid, mac, &files, version) != 4) {
+        return "Wi-Fi не отвечает";  // the only step of the script that hardware can fail
+    }
+    if (strlen(mac) != 12 || strcmp(mac, "000000000000") == 0) {
+        return "Wi-Fi не отвечает";
+    }
+    if (strncmp(version, s_hdr->version, strlen(s_hdr->version)) != 0) {
+        return "другая прошивка";
+    }
+    if (files < (int)s_hdr->files) {
+        return "не хватает файлов";
+    }
+    return NULL;
+}
+
 static const char *check_board(worker_t *w, char *uid)
 {
     static char buf[2048];
@@ -705,23 +728,11 @@ static const char *check_board(worker_t *w, char *uid)
     if (!cdc_wait(w, buf, sizeof(buf), "\x04>", 20000)) {
         return "проверка зависла";
     }
-    ESP_LOGI(TAG, "check reply: %.180s", buf);
-    char mac[16], version[128];
-    int files;
-    const char *p = strstr(buf, "PB|");
-    if (!p || sscanf(p, "PB|%16[^|]|%15[^|]|%d|%127[^|]|", uid, mac, &files, version) != 4) {
-        return "Wi-Fi не отвечает";  // the only step of the script that hardware can fail
+    const char *err = parse_reply(buf, uid);
+    if (err) {
+        ESP_LOGE(TAG, "check reply: %.180s", buf);
     }
-    if (strlen(mac) != 12 || strcmp(mac, "000000000000") == 0) {
-        return "Wi-Fi не отвечает";
-    }
-    if (strncmp(version, s_hdr->version, strlen(s_hdr->version)) != 0) {
-        return "другая прошивка";
-    }
-    if (files < (int)s_hdr->files) {
-        return "не хватает файлов";
-    }
-    return NULL;
+    return err;
 }
 
 // ---------------------------------------------------------------- worker
@@ -849,15 +860,13 @@ static void run_job(worker_t *w, slot_t *s)
         if (seconds) {
             s_last_seconds = seconds;
         }
-        ESP_LOGI(TAG, "port %d: OK, number %d%s, %d s", s->port, number, repeat ? " (repeat)" : "", seconds);
+        ESP_LOGI(TAG, "port %d: OK, number %d%s, %d s, id %s", s->port, number, repeat ? " (repeat)" : "", seconds, uid);
     } else if (paused) {
         s->not_before = 0;  // the state stays SLOT_FLASH
     } else if (next == SLOT_ERASE) {
-        ESP_LOGI(TAG, "port %d: erasing", s->port);
         s->ui.state = SLOT_ERASE;
         s->not_before = s->erase_ack_due ? s->erase_started + ERASE_TYPICAL_MS : 0;
     } else {
-        ESP_LOGI(TAG, "port %d: written, %d s", s->port, seconds);
         s->ui.state = SLOT_REBOOT;
         s->deadline = now_ms() + REBOOT_TIMEOUT_MS;
     }
@@ -1019,15 +1028,13 @@ static void housekeeping(void)
 // Electrical state of the ESP's own port, to tell "no hub" from "no board".
 static void watch_link(void)
 {
-    static uint32_t last = UINT32_MAX;
+    static int last = -1;
     const usb_dwc_hprt_reg_t port = {.val = USB_DWC.hprt_reg.val};
     usb_host_lib_info_t info = {0};
     usb_host_lib_info(&info);
-    const uint32_t state = port.prtconnsts | port.prtpwr << 2 | (uint32_t)info.num_devices << 8;
-    if (state != last) {
-        last = state;
-        ESP_LOGI(TAG, "root port: connected=%d power=%d, %d devices", (int)port.prtconnsts, (int)port.prtpwr,
-                 info.num_devices);
+    if ((int)port.prtconnsts != last) {
+        last = port.prtconnsts;
+        ESP_LOGI(TAG, "hub %s", last ? "connected" : "disconnected");
     }
     lock();
     if (!port.prtconnsts) {
@@ -1071,11 +1078,12 @@ void flasher_start(void)
 {
     s_events = xQueueCreate(32, sizeof(usb_host_client_event_msg_t));
     assert(s_events);
-    // The hub driver reports only errors by default.
+#if USB_DEBUG_LOG
     static const char *const tags[] = {"HUB", "EXT_HUB", "EXT_PORT", "ENUM"};
     for (int i = 0; i < 4; i++) {
         esp_log_level_set(tags[i], ESP_LOG_DEBUG);
     }
+#endif
     const usb_host_config_t host = {.intr_flags = ESP_INTR_FLAG_LEVEL1};
     ESP_ERROR_CHECK(usb_host_install(&host));
     const usb_host_client_config_t client = {
