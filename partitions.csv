@@ -1,0 +1,7 @@
+# Name,    Type, SubType, Offset,   Size
+nvs,       data, nvs,     0x9000,   0x17000
+factory,   app,  factory, 0x20000,  2M
+# 4 KB header + full 2 MB Pico flash image, built by tools/make_image.py
+pico_img,  data, 0x40,    0x220000, 0x210000
+# Text log of the last USB host session, readable in service mode
+log,       data, 0x41,    0x430000, 256K
